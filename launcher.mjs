@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -105,6 +105,25 @@ function serveStatic(dir, ports, name) {
   });
 }
 
+function ensurePackageDeps(pkgDir, requiredPkg, label, { useCi = false } = {}) {
+  const pkgMarker = path.join(pkgDir, 'node_modules', requiredPkg);
+  if (fs.existsSync(pkgMarker)) return;
+
+  const hasLockfile = fs.existsSync(path.join(pkgDir, 'package-lock.json'));
+  const subcommand = useCi && hasLockfile ? 'ci' : 'install';
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  console.log(`[Bootstrap] Installing dependencies for ${label} (${subcommand})...`);
+  const res = spawnSync(npmCmd, [subcommand, '--no-audit', '--no-fund'], {
+    cwd: pkgDir,
+    stdio: 'inherit',
+    shell: process.platform === 'win32'
+  });
+  if (res.status !== 0) {
+    const rel = path.relative(__dirname, pkgDir) || label;
+    throw new Error(`Failed to install dependencies for ${label}. Run: cd ${rel} && npm install`);
+  }
+}
+
 async function startAll() {
   console.log('====================================================');
   console.log('       StoreMesh System Local Service Launcher      ');
@@ -112,6 +131,7 @@ async function startAll() {
 
   // 1. Start Site Server (Iran)
   const siteServerDir = path.join(appsDir, 'site-server');
+  ensurePackageDeps(siteServerDir, 'pg', 'apps/site-server');
   const siteServerModule = await import(pathToFileURL(path.join(siteServerDir, 'src', 'server.js')).href);
   const dataDir = path.join(__dirname, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -130,6 +150,7 @@ async function startAll() {
 
   // 2. Start Cloud API
   const cloudDir = path.join(appsDir, 'cloud');
+  ensurePackageDeps(cloudDir, 'pg', 'apps/cloud');
   const cloudModule = await import(pathToFileURL(path.join(cloudDir, 'src', 'server.js')).href);
   process.env.PORT = '4000';
   const cloudRepoModule = await import(pathToFileURL(path.join(cloudDir, 'src', 'repository.js')).href);
@@ -163,28 +184,33 @@ async function startAll() {
   }
   process.env.CORS_ALLOWED_ORIGINS = [...origins].join(',');
 
-  // 6. Start Figma Make UI Prototype (Vite)
+  // 6. Start Figma Make UI Prototype (Vite, optional if node_modules installed)
   const prototypeDir = path.join(appsDir, 'figma-make-ui');
   const protoPort = Number(process.env.PROTOTYPE_PORT || 8443);
-  console.log(`[Prototype]    Starting Figma Make Interactive UI on http://localhost:${protoPort} ...`);
   const viteBin = path.join(prototypeDir, 'node_modules', 'vite', 'bin', 'vite.js');
-  const viteProcess = spawn(
-    process.execPath,
-    [viteBin, '--host', '0.0.0.0', '--port', String(protoPort)],
-    { cwd: prototypeDir, stdio: ['ignore', 'pipe', 'pipe'] }
-  );
+  let viteProcess = null;
+  if (fs.existsSync(viteBin)) {
+    console.log(`[Prototype]    Starting Figma Make Interactive UI on http://localhost:${protoPort} ...`);
+    viteProcess = spawn(
+      process.execPath,
+      [viteBin, '--host', '0.0.0.0', '--port', String(protoPort)],
+      { cwd: prototypeDir, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
 
-  viteProcess.stdout.on('data', (d) => {
-    const s = d.toString();
-    if (s.includes('Local:')) {
-      console.log(`[Prototype]    Figma Make UI ready at http://localhost:${protoPort}`);
-    }
-  });
+    viteProcess.stdout.on('data', (d) => {
+      const s = d.toString();
+      if (s.includes('Local:')) {
+        console.log(`[Prototype]    Figma Make UI ready at http://localhost:${protoPort}`);
+      }
+    });
+  } else {
+    console.log('[Prototype]    Skipped (optional; to enable run: cd apps/figma-make-ui && npm install)');
+  }
 
   console.log('\n====================================================');
   console.log('       ALL SERVICES ARE ONLINE & ACCESSIBLE:       ');
   console.log('====================================================');
-  console.log(`1. Figma Make UI Prototype:  http://localhost:${protoPort}`);
+  if (viteProcess) console.log(`1. Figma Make UI Prototype:  http://localhost:${protoPort}`);
   console.log(`2. Web Management Panel:     http://localhost:${webPort}`);
   console.log(`3. Station Terminal:         http://localhost:${terminalPort}`);
   console.log(`4. PDA Handheld:             http://localhost:${pdaPort}`);
@@ -199,7 +225,7 @@ async function startAll() {
     webServer.close();
     terminalServer.close();
     pdaServer.close();
-    viteProcess.kill();
+    viteProcess?.kill();
     process.exit(0);
   };
 
