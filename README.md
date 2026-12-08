@@ -27,7 +27,7 @@ StoreMesh is a multi-site warehouse, cold-chain, and production traceability pla
 
 1. Clone this branch:
    ```bash
-   git clone -b feat/ui-modularization https://github.com/abbasi0abolfazl/storemesh-platform.git
+   git clone -b feat/ui-modularization https://github.com/mhmdhossein315/storemesh-platform.git
    cd storemesh-platform
    ```
 2. Seed demo master data & operational state into `data/`:
